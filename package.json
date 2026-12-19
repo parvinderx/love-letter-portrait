@@ -1,0 +1,6 @@
+{
+  "name": "love-letter-portrait",
+  "private": true,
+  "description": "A portrait written only with \"I love you\" in 50 languages. Hover or touch to colour it and read the words. Based on the starter by @arpita_techai",
+  "scripts": { "start": "npx --yes serve -l 5173 ." }
+}

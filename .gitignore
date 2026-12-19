@@ -1,0 +1,7 @@
+# original photo (with background) and the starter PDF stay on this computer
+portrait.png
+Love_Letter_Portrait_Starter_Code.pdf
+# editor / tool folders and temporary test pages
+.claude/
+node_modules/
+_*.html

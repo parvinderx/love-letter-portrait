@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="A portrait written only with “I love you” in 50 languages. Hover or touch to read what is written.">
+<title>Love letter portrait</title>
+<style>
+  /* the black fills any screen size; the portrait keeps its own proportions, centred */
+  /* scroll is locked: nothing moves, bounces or pulls-to-refresh, on desktop or touch screens */
+  html, body { margin: 0; width: 100%; height: 100%; background: #000; color: #f6e6ee; font-family: system-ui, sans-serif;
+               overflow: hidden; overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; }
+  body { position: fixed; inset: 0; }
+  /* the portrait is sized and centred by fitToWindow() */
+  #stage { position: absolute; left: 0; top: 0; display: block; cursor: crosshair; background: #000; touch-action: none; }
+  /* the 'whisper': the word under the mouse / finger floats above it in glowing italic, no box.
+     Sizes follow the screen (vmin = 1% of its shorter side); clamp keeps them readable on phones, modest on monitors. */
+  #tip { position: fixed; left: 0; top: 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity .2s;
+         transform: translate(-50%, calc(-100% - 10px)); white-space: nowrap; text-align: center; max-width: 92vw;
+         padding: clamp(6px, 1.2vmin, 10px) clamp(14px, 2.4vmin, 22px);
+         background: radial-gradient(ellipse at center, rgba(0,0,0,.78) 0%, rgba(0,0,0,.5) 42%, rgba(0,0,0,0) 72%); }
+  #tip.show { opacity: 1; }
+  #tip.touch { transform: translate(-50%, calc(-100% - 40px)); }   /* above the finger, so it is not hidden */
+  #tip .inner.pop { animation: whisper .35s ease-out; }
+  @keyframes whisper { from { opacity: 0; transform: translateY(5px) scale(.96); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+  #tip .word { font: italic 600 clamp(12px, 1.7vmin, 15px)/1.2 Georgia, "Nirmala UI", "Malgun Gothic", "Yu Gothic", "Microsoft YaHei", "Leelawadee UI", "Segoe UI", serif;
+               color: #fff; overflow: hidden; text-overflow: ellipsis;
+               text-shadow: 0 0 4px rgba(255,140,200,.95), 0 0 14px rgba(255,80,160,.6), 0 0 28px rgba(255,60,150,.35); }
+  #tip .lang { display: flex; align-items: center; justify-content: center; gap: .6em; margin-top: 3px;
+               font: 600 clamp(7px, .9vmin, 8.5px)/1 system-ui, sans-serif; color: #ffc4e1; text-transform: uppercase; letter-spacing: .22em; }
+  #tip .lang::before, #tip .lang::after { content: ''; width: clamp(9px, 1.8vmin, 16px); height: 1px;
+               background: linear-gradient(90deg, transparent, rgba(255,170,215,.8)); }
+  #tip .lang::after { transform: scaleX(-1); }
+  #credit { position: fixed; right: 12px; bottom: 10px; font-size: 12px; opacity: .55; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="tip"><div class="inner"><div class="word"></div><div class="lang"></div></div></div>
+<script>
+// A portrait written only with "I love you" in many languages, laid out as a 9:16 reel frame.
+// Every letter is lit pixel by pixel by the photo under it, with a soft glow on top.
+// Move the mouse: the words under it take the photo's real colour and float.
+// by @arpita_techai — a simple starter version, change anything you like.
+
+// "I love you" — said by a man (where the language changes with the speaker's gender, the male form is used)
+const LOVE = [
+  ['I love you', 'English'],                     ['मैं तुमसे प्यार करता हूँ', 'Hindi'],
+  ['আমি তোমাকে ভালোবাসি', 'Bengali'],            ['Je t\'aime', 'French'],
+  ['Te amo', 'Spanish'],                         ['Ti amo', 'Italian'],
+  ['Ich liebe dich', 'German'],                  ['사랑해', 'Korean'],
+  ['愛してる', 'Japanese'],                       ['Seni seviyorum', 'Turkish'],
+  ['Eu te amo', 'Portuguese'],                   ['Я тебя люблю', 'Russian'],
+  ['ਮੈਂ ਤੈਨੂੰ ਪਿਆਰ ਕਰਦਾ ਹਾਂ', 'Punjabi'],            ['میں تم سے پیار کرتا ہوں', 'Urdu'],
+  ['मी तुझ्यावर प्रेम करतो', 'Marathi'],            ['હું તને પ્રેમ કરું છું', 'Gujarati'],
+  ['நான் உன்னை காதலிக்கிறேன்', 'Tamil'],          ['నేను నిన్ను ప్రేమిస్తున్నాను', 'Telugu'],
+  ['ನಾನು ನಿನ್ನನ್ನು ಪ್ರೀತಿಸುತ್ತೇನೆ', 'Kannada'],        ['ഞാൻ നിന്നെ സ്നേഹിക്കുന്നു', 'Malayalam'],
+  ['म तिमीलाई माया गर्छु', 'Nepali'],              ['我爱你', 'Chinese'],
+  ['ผมรักคุณ', 'Thai'],                            ['Anh yêu em', 'Vietnamese'],
+  ['Aku cinta kamu', 'Indonesian'],              ['Saya cintakan awak', 'Malay'],
+  ['Mahal kita', 'Filipino'],                    ['أحبك', 'Arabic'],
+  ['אני אוהב אותך', 'Hebrew'],                   ['دوستت دارم', 'Persian'],
+  ['Nakupenda', 'Swahili'],                      ['Ngiyakuthanda', 'Zulu'],
+  ['Ek het jou lief', 'Afrikaans'],              ['Σ\' αγαπώ', 'Greek'],
+  ['Kocham cię', 'Polish'],                      ['Я тебе кохаю', 'Ukrainian'],
+  ['Miluji tě', 'Czech'],                        ['Szeretlek', 'Hungarian'],
+  ['Te iubesc', 'Romanian'],                     ['Volim te', 'Croatian'],
+  ['Ik hou van jou', 'Dutch'],                   ['Jag älskar dig', 'Swedish'],
+  ['Jeg elsker deg', 'Norwegian'],               ['Jeg elsker dig', 'Danish'],
+  ['Minä rakastan sinua', 'Finnish'],            ['Ég elska þig', 'Icelandic'],
+  ['Is breá liom tú', 'Irish'],                  ['Rwy\'n dy garu di', 'Welsh'],
+  ['Aloha au iā ʻoe', 'Hawaiian'],               ['Mi amas vin', 'Esperanto'],
+  ['Te quiero', 'Spanish'],
+];
+const WORDS = LOVE.map(([w]) => w);   // the phrases
+const LANGS = LOVE.map(([, l]) => l); // their languages (same order)
+
+// ---- frame & text -------------------------------------------------------------
+const W = 540, H = 960;     // the reel frame (9:16), drawn at RES times this = 1080×1920
+const RES = 2;              // drawing resolution multiplier (sharp text)
+const FONT_PX = 3.0;        // text size: smaller = more detail (and slower)
+const LINE = 3.2;           // distance between rows
+const FONT = '"Segoe UI", Arial, "Nirmala UI", "Malgun Gothic", "Yu Gothic", "Microsoft YaHei", "Leelawadee UI", sans-serif';
+const HOVER = 70;           // radius of the colour brush, in pixels
+const HOVER_BRIGHT = 1.8;   // how bright the colour under the mouse is (1 = as bright as the grey words)
+const HOVER_SAT = 1.8;      // how rich the colour is (1 = the photo as it is)
+const HOVER_SPREAD = 1.6;   // how wide the full-strength colour reaches (1 = the starter code)
+
+// ---- look ---------------------------------------------------------------------
+const CONTRAST = 1.45;      // >1 makes darks darker and lights lighter
+const GAMMA = 0.6;          // <1 brightens the midtones
+const UNDERLAY = 0;         // faint photo glowing between the words (0 = words only: all detail comes from text)
+const MIN_LIGHT = 0.16;     // darkest a word can get, so words in dark hair still show
+const GLOW = 0.55;          // strength of the soft shine around the words
+const LABELS = 36;          // tiny language labels scattered over the portrait
+// where the photo sits in the frame: width = zoom × frame width, centred on photo-x `cx`, top edge at `top` × frame height
+const PHOTO = { zoom: 1.65, cx: 0.48, top: 0.023 };
+// face (in photo fractions): written in finer, denser, brighter words so its features are sharp
+const FACE = { x: 0.48, y: 0.42, rx: 0.15, ry: 0.27,
+               contrast: 2.0,            // stronger contrast on the face = crisp eyes, brows and lips
+               lift: 0.14,               // extra brightness on the face (skin)
+               font: 2.2, line: 2.35,    // finer text = sharper eyes, nose and lips
+               blend: 0.35 };            // soft edge between the two text sizes
+const FADE = { from: 0.66, to: 0.81 };   // the portrait fades to black between these heights (frame fractions)
+
+// ---- titles -------------------------------------------------------------------
+const SHOW_TITLES = false; // true = show the title lines above and below the portrait
+const TITLE_TOP = 'I wrote “I love you”';
+const TITLE_COUNT = (n) => `${n.toLocaleString('en-US')} times…`;   // n = the real number of words drawn
+const ENDING = '…till the letter became you';
+const TAGLINE = `MADE ONLY WITH CODE · ${new Set(LANGS).size} LANGUAGES`;
+const HANDLE = '';          // e.g. '@your_handle' — shown under the tagline when set
+const SERIF = 'Georgia, "Times New Roman", serif';
+const PINK = '#ffd9ec', PINK_GLOW = 'rgba(255,120,190,0.85)';
+
+const DEFAULT_PHOTO = 'portrait-cutout.png';   // loaded automatically on start (background removed)
+
+// ---------------------------------------------------------------------------------
+const cv = document.getElementById('stage'), ctx = cv.getContext('2d');
+const mk = () => { const c = document.createElement('canvas'); c.width = W * RES; c.height = H * RES; return [c, c.getContext('2d', { willReadFrequently: true })]; };
+const [colour, colourCtx] = mk();   // the photo placed in the frame, in colour
+const [grey, greyCtx] = mk();       // ...black & white, contrast, face boost (lights the letters)
+const [layer, layerCtx] = mk();     // the lit words
+const [brush, brushCtx] = mk();     // scratch canvas for the colour brush
+const [vivid, vividCtx] = mk();     // the photo in bright, rich colour (what the brush shows)
+let words = [], labels = [], alpha = null, mouse = { x: -999, y: -999 }, ready = false;
+cv.width = W * RES; cv.height = H * RES;
+
+// the part of the frame the portrait actually covers (found after the photo loads); the rest is black
+let content = { x0: 0, y0: 0, x1: W, y1: H };
+const FIT_MARGIN = 0.03;    // empty space kept around the portrait, as a fraction of the screen
+
+function fitToWindow() {   // make the portrait as big as the screen allows, centred; extra black is simply cut off
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const cw = content.x1 - content.x0, ch = content.y1 - content.y0;
+  const s = Math.min(vw * (1 - 2 * FIT_MARGIN) / cw, vh * (1 - 2 * FIT_MARGIN) / ch);
+  cv.style.width = W * s + 'px'; cv.style.height = H * s + 'px';
+  cv.style.left = (vw / 2 - (content.x0 + cw / 2) * s) + 'px';
+  cv.style.top = (vh / 2 - (content.y0 + ch / 2) * s) + 'px';
+}
+window.addEventListener('resize', fitToWindow);
+window.addEventListener('orientationchange', fitToWindow);
+fitToWindow();
+
+const subjectAt = (x, y) => {   // 0–255 opacity of the photo at a frame point
+  const px = Math.round(x * RES), py = Math.round(y * RES);
+  return px < 0 || py < 0 || px >= W * RES || py >= H * RES ? 0 : alpha[py * W * RES + px];
+};
+function onSubject(x, y, w) {
+  for (let px = x; px < x + w; px += 1.5) if (subjectAt(px, y) > 25) return true;
+  return false;
+}
+
+function layout(img) {
+  // place the photo in the frame
+  const dw = W * PHOTO.zoom, dh = dw * img.height / img.width;
+  const ox = W / 2 - PHOTO.cx * dw, oy = PHOTO.top * H;
+  colourCtx.clearRect(0, 0, W * RES, H * RES);
+  colourCtx.drawImage(img, ox * RES, oy * RES, dw * RES, dh * RES);
+
+  // black & white version that lights the letters
+  const d = colourCtx.getImageData(0, 0, W * RES, H * RES), p = d.data, PW = W * RES;
+  const vd = vividCtx.createImageData(W * RES, H * RES), c = vd.data;
+  alpha = new Uint8Array(PW * H * RES);
+  for (let i = 0, n = 0; i < p.length; i += 4, n++) {
+    alpha[n] = p[i + 3];
+    const fx = ((n % PW) / RES - ox) / dw, fy = (Math.floor(n / PW) / RES - oy) / dh;   // photo fractions
+    const raw = (0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2]) / 255;
+    const body = Math.pow(Math.min(1, Math.max(0, (raw - 0.5) * CONTRAST + 0.5)), GAMMA);
+    const face = Math.pow(Math.min(1, Math.max(0, (raw - 0.5) * FACE.contrast + 0.5 + FACE.lift)), GAMMA);
+    const ex = (fx - FACE.x) / FACE.rx, ey = (fy - FACE.y) / FACE.ry;
+    const k = Math.exp(-Math.pow(ex * ex + ey * ey, 2));             // 1 on the face, fading to 0 around it
+    const lum = body + (face - body) * k, floor = MIN_LIGHT * (1 - 0.7 * k);   // let eyes and lips go darker
+    const v = 255 * (floor + (1 - floor) * lum);
+    // vivid colour: richer (saturation), then lifted to the grey word's brightness × HOVER_BRIGHT
+    const m = raw * 255, gain = Math.min(5, v * HOVER_BRIGHT / Math.max(10, m));
+    let cr = Math.max(0, (m + (p[i] - m) * HOVER_SAT) * gain), cg = Math.max(0, (m + (p[i + 1] - m) * HOVER_SAT) * gain), cb = Math.max(0, (m + (p[i + 2] - m) * HOVER_SAT) * gain);
+    const top = Math.max(cr, cg, cb);
+    if (top > 255) { cr = cr * 255 / top; cg = cg * 255 / top; cb = cb * 255 / top; }   // too bright: scale all three together (keeps the hue rich, not washed out)
+    c[i] = cr; c[i + 1] = cg; c[i + 2] = cb;
+    c[i + 3] = p[i + 3];
+    p[i] = p[i + 1] = p[i + 2] = Math.round(v);
+  }
+  greyCtx.putImageData(d, 0, 0);
+  vividCtx.putImageData(vd, 0, 0);
+
+  // rows of words, only where the photo is: fine words on the face, normal words elsewhere,
+  // mixed at random across a soft edge so there is no visible seam
+  const edge = (x, y) => {   // <0 inside the face, >1 well outside it
+    const ex = ((x - ox) / dw - FACE.x) / FACE.rx, ey = ((y - oy) / dh - FACE.y) / FACE.ry;
+    return (Math.sqrt(ex * ex + ey * ey) - 1) / FACE.blend;
+  };
+  layerCtx.setTransform(RES, 0, 0, RES, 0, 0);
+  words = [];
+  const rows = (size, line, keep) => {
+    layerCtx.font = `600 ${size}px ${FONT}`;
+    for (let y = line / 2; y < H; y += line) {
+      let x = -Math.random() * 30;
+      while (x < W) {
+        const lang = Math.floor(Math.random() * WORDS.length), text = WORDS[lang];
+        const w = layerCtx.measureText(text).width;
+        if (keep(x + w / 2, y) && onSubject(x, y, w)) words.push({ text, lang, x, y, w, size, seed: Math.random() * 10 });
+        x += w + size * 0.45;
+      }
+    }
+  };
+  rows(FONT_PX, LINE, (x, y) => edge(x, y) > Math.random());
+  rows(FACE.font, FACE.line, (x, y) => edge(x, y) < Math.random());
+  // tiny language labels on the portrait
+  labels = [];
+  for (let tries = 0; labels.length < LABELS && tries < 5000; tries++) {
+    const x = Math.random() * W, y = Math.random() * H * FADE.from;
+    if (subjectAt(x, y) > 200) labels.push({ x, y, text: LANGS[Math.floor(Math.random() * LANGS.length)] });
+  }
+  // measure where the portrait is (visible part: above the bottom fade)
+  let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (let py = 0; py < H * FADE.to * RES; py += 2) for (let px = 0; px < PW; px += 2) {
+    if (alpha[py * PW + px] > 40) { const x = px / RES, y = py / RES; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  if (x1 > x0 && y1 > y0) content = { x0, y0, x1, y1 };
+  fitToWindow();
+  ready = true;
+}
+
+function glowText(text, x, y, font, colour, glow, blur) {
+  ctx.font = font; ctx.fillStyle = colour; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.shadowColor = glow; ctx.shadowBlur = blur * RES; ctx.fillText(text, x, y);
+  ctx.shadowBlur = blur * RES / 3; ctx.fillText(text, x, y); ctx.shadowBlur = 0;
+}
+
+function draw(t) {
+  requestAnimationFrame(draw);
+  if (!ready) return;
+
+  // 1) the words in plain white (the ones near the mouse float)
+  const L = layerCtx;
+  L.setTransform(RES, 0, 0, RES, 0, 0);
+  L.globalCompositeOperation = 'source-over';
+  L.clearRect(0, 0, W, H);
+  L.fillStyle = '#fff'; L.textBaseline = 'middle'; L.textAlign = 'left';
+  let size = 0;
+  for (const wd of words) {
+    if (wd.size !== size) { size = wd.size; L.font = `600 ${size}px ${FONT}`; }
+    const dx = wd.x + wd.w / 2 - mouse.x, dy = wd.y - mouse.y;
+    const near = Math.exp(-(dx * dx + dy * dy) / (HOVER * HOVER));      // 1 under the mouse, 0 far away
+    const lift = near * 6 * Math.sin(t / 400 + wd.seed);                 // the floating
+    L.fillText(wd.text, wd.x, wd.y - lift);
+  }
+  // 2) light every letter pixel with the photo under it
+  L.globalCompositeOperation = 'source-in';
+  L.drawImage(grey, 0, 0, W, H);
+  // 3) colour brush: the words under the mouse take the photo's colour, fading back to grey further away
+  //    (the same falloff as near = exp(-d² / HOVER²) above)
+  if (mouse.x > -500) {
+    const B = brushCtx;
+    B.setTransform(RES, 0, 0, RES, 0, 0);
+    B.globalCompositeOperation = 'source-over'; B.clearRect(0, 0, W, H);
+    B.drawImage(vivid, 0, 0, W, H);
+    B.globalCompositeOperation = 'destination-in';
+    const reach = HOVER * 2.5, g = B.createRadialGradient(mouse.x, mouse.y, 0, mouse.x, mouse.y, reach);
+    for (let k = 0; k <= 10; k++) { const d = k / 10 * reach; g.addColorStop(k / 10, `rgba(0,0,0,${Math.exp(-(d * d) / (HOVER * HOVER * HOVER_SPREAD)).toFixed(3)})`); }
+    B.fillStyle = g; B.fillRect(0, 0, W, H);
+    L.globalCompositeOperation = 'source-atop';
+    L.drawImage(brush, 0, 0, W, H);
+  }
+  // 4) tiny language labels
+  L.globalCompositeOperation = 'source-over';
+  L.font = `500 2.4px ${FONT}`; L.fillStyle = 'rgba(255,235,245,0.55)';
+  for (const lb of labels) L.fillText(lb.text, lb.x, lb.y);
+
+  // ---- compose the frame ----
+  ctx.setTransform(RES, 0, 0, RES, 0, 0);
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  ctx.globalAlpha = UNDERLAY; ctx.drawImage(grey, 0, 0, W, H); ctx.globalAlpha = 1;
+  ctx.drawImage(layer, 0, 0, W, H);
+  // glow / shine
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.filter = `blur(${2.5 * RES}px)`; ctx.globalAlpha = GLOW; ctx.drawImage(layer, 0, 0, W, H);
+  ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  // fade the bottom of the portrait into black
+  const f = ctx.createLinearGradient(0, H * FADE.from, 0, H * FADE.to);
+  f.addColorStop(0, 'rgba(0,0,0,0)'); f.addColorStop(1, 'rgba(0,0,0,1)');
+  ctx.fillStyle = f; ctx.fillRect(0, H * FADE.from, W, H * (1 - FADE.from));
+
+  // the word under the mouse / finger: lit up white with a pink glow and underline
+  if (hot) {
+    const dx = hot.x + hot.w / 2 - mouse.x, dy = hot.y - mouse.y;
+    const lift = Math.exp(-(dx * dx + dy * dy) / (HOVER * HOVER)) * 6 * Math.sin(t / 400 + hot.seed);
+    ctx.font = `700 ${hot.size}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(255,120,190,0.95)'; ctx.shadowBlur = 6 * RES;
+    ctx.fillStyle = '#fff'; ctx.fillText(hot.text, hot.x, hot.y - lift); ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255,150,205,0.9)'; ctx.fillRect(hot.x, hot.y - lift + hot.size * 0.65, hot.w, 0.6);
+  }
+  // little hearts rising from the words you touch
+  if (hearts.length) {
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (let i = hearts.length - 1; i >= 0; i--) {
+      const h = hearts[i], age = (performance.now() - h.born) / HEART_LIFE;
+      if (age >= 1) { hearts.splice(i, 1); continue; }
+      ctx.globalAlpha = (1 - age) * Math.min(1, age * 6);
+      ctx.font = `${(h.size * (0.7 + age * 0.6)).toFixed(2)}px ${FONT}`;
+      ctx.fillStyle = h.colour;
+      ctx.fillText('♥', h.x + Math.sin(age * 6 + h.seed) * 3 + h.drift * age, h.y - age * 26);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // titles (off by default — set SHOW_TITLES = true to bring them back)
+  if (!SHOW_TITLES) return;
+  glowText(TITLE_TOP, W / 2, H * 0.175, `italic 600 30px ${SERIF}`, PINK, PINK_GLOW, 18);
+  glowText(TITLE_COUNT(words.length), W / 2, H * 0.235, `600 40px ${SERIF}`, PINK, PINK_GLOW, 22);
+  glowText(ENDING, W / 2, H * 0.815, `italic 500 25px ${SERIF}`, PINK, PINK_GLOW, 14);
+  glowText(TAGLINE, W / 2, H * 0.85, `500 11px ${FONT}`, '#f3e3ec', 'rgba(0,0,0,0)', 0);
+  if (HANDLE) glowText(HANDLE, W / 2, H * 0.885, `700 15px ${FONT}`, '#ffffff', 'rgba(255,255,255,0.4)', 6);
+}
+
+// load the default photo (needs a local server, e.g. `npm start`; file:// blocks reading pixels)
+{ const img = new Image(); img.onload = () => layout(img); img.src = DEFAULT_PHOTO; }
+// ---- what is written here? (mouse and touch) -----------------------------------------
+const tip = document.getElementById('tip'), tipInner = tip.querySelector('.inner');
+const tipWord = tip.querySelector('.word'), tipLang = tip.querySelector('.lang');
+let hot = null, hideTimer = 0;
+const hearts = [], HEART_LIFE = 1300, HEART_COLOURS = ['#ff8fc7', '#ff5fa8', '#ffc2e0', '#ff7aa8'];
+
+function wordAt(x, y) {   // the word under a frame point (or the closest one, a few pixels away)
+  let best = null, bestD = 8;
+  for (const wd of words) {
+    const ddx = x < wd.x ? wd.x - x : x > wd.x + wd.w ? x - wd.x - wd.w : 0;
+    const ddy = Math.max(0, Math.abs(y - wd.y) - wd.size / 2);
+    const d = Math.hypot(ddx, ddy);
+    if (d < bestD) { bestD = d; best = wd; if (d === 0) break; }
+  }
+  return best;
+}
+
+function showTip(clientX, clientY, touch) {
+  if (!hot) { tip.classList.remove('show'); return; }
+  if (tipWord.textContent !== hot.text || tip.dataset.id !== String(words.indexOf(hot))) {   // a new word: whisper it in
+    tipWord.textContent = hot.text;
+    tipLang.textContent = '♥ ' + LANGS[hot.lang] + (hot.lang === 0 ? '' : ' · I love you');
+    tip.dataset.id = String(words.indexOf(hot));
+    tipInner.classList.remove('pop'); void tipInner.offsetWidth; tipInner.classList.add('pop');
+  }
+  tip.classList.toggle('touch', touch);
+  const half = tip.offsetWidth / 2 + 8;   // keep the label on screen
+  tip.style.left = Math.min(window.innerWidth - half, Math.max(half, clientX)) + 'px';
+  tip.style.top = clientY + 'px';
+  tip.classList.add('show');
+}
+
+function point(e) {
+  if (!ready) return;
+  clearTimeout(hideTimer);
+  const r = cv.getBoundingClientRect();
+  mouse.x = (e.clientX - r.left) * W / r.width; mouse.y = (e.clientY - r.top) * H / r.height;
+  const prev = hot;
+  hot = wordAt(mouse.x, mouse.y);
+  if (hot && hot !== prev && hearts.length < 40) {   // a heart or two floats up from each new word
+    for (let k = 0; k < 2; k++) hearts.push({ x: hot.x + hot.w * (0.3 + 0.4 * Math.random()), y: hot.y, born: performance.now(),
+      size: 5 + Math.random() * 4, seed: Math.random() * 6, drift: (Math.random() - 0.5) * 10,
+      colour: HEART_COLOURS[Math.floor(Math.random() * HEART_COLOURS.length)] });
+  }
+  showTip(e.clientX, e.clientY, e.pointerType !== 'mouse');
+}
+function release(delay) {
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => { mouse.x = mouse.y = -999; hot = null; tip.classList.remove('show'); }, delay);
+}
+
+cv.addEventListener('pointermove', point);
+cv.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') cv.setPointerCapture(e.pointerId); point(e); });
+cv.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') release(0); });
+cv.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') release(1500); });      // finger lifted: keep the label a moment
+cv.addEventListener('pointercancel', () => release(0));
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
