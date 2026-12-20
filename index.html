@@ -32,11 +32,29 @@
                background: linear-gradient(90deg, transparent, rgba(255,170,215,.8)); }
   #tip .lang::after { transform: scaleX(-1); }
   #credit { position: fixed; right: 12px; bottom: 10px; font-size: 12px; opacity: .55; }
+  /* the opening screen: a tap is needed before a browser lets the song play */
+  #start { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center;
+           gap: 14px; background: #000; cursor: pointer; transition: opacity 1.4s ease; text-align: center; padding: 20px; }
+  #start.gone { opacity: 0; pointer-events: none; }
+  #start .heart { font-size: clamp(34px, 7vmin, 56px); color: #ff6fb1; line-height: 1;
+                  text-shadow: 0 0 18px rgba(255,90,170,.8), 0 0 40px rgba(255,60,150,.5); animation: beat 1.4s ease-in-out infinite; }
+  @keyframes beat { 0%, 100% { transform: scale(1); } 15% { transform: scale(1.18); } 30% { transform: scale(1); } 45% { transform: scale(1.1); } }
+  #start .msg { font: italic 500 clamp(16px, 2.6vmin, 22px)/1.3 Georgia, serif; color: #ffd9ec; text-shadow: 0 0 10px rgba(255,120,190,.7); }
+  #start .hint { font: 600 clamp(9px, 1.2vmin, 11px)/1 system-ui, sans-serif; letter-spacing: .25em; text-transform: uppercase; color: #ffc4e1; opacity: .6; }
+  /* sound on/off and replay */
+  #controls { position: fixed; left: 12px; bottom: 10px; z-index: 4; display: flex; gap: 8px; opacity: 0; pointer-events: none; transition: opacity 1s; }
+  #controls.show { opacity: .55; pointer-events: auto; }
+  #controls.show:hover { opacity: .9; }
+  #controls button { width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(255,190,225,.4); background: rgba(0,0,0,.4);
+                     color: #ffd9ec; font: 15px/1 system-ui, sans-serif; cursor: pointer; padding: 0; }
+  #controls button.off { text-decoration: line-through; opacity: .5; }
 </style>
 </head>
 <body>
 <canvas id="stage"></canvas>
 <div id="tip"><div class="inner"><div class="word"></div><div class="lang"></div></div></div>
+<div id="start"><div class="heart">♥</div><div class="msg">opening the letter…</div><div class="hint">please wait</div></div>
+<div id="controls"><button id="mute" title="Sound on / off">♪</button><button id="replay" title="Write it again">↺</button></div>
 <script>
 // A portrait written only with "I love you" in many languages, laid out as a 9:16 reel frame.
 // Every letter is lit pixel by pixel by the photo under it, with a soft glow on top.
@@ -115,6 +133,16 @@ const PINK = '#ffd9ec', PINK_GLOW = 'rgba(255,120,190,0.85)';
 
 const DEFAULT_PHOTO = 'portrait-cutout.png';   // loaded automatically on start (background removed)
 
+// ---- the opening: the words fly in, slowly, and write the portrait --------------
+const INTRO = { start: 1.0,    // seconds of black before the first word appears
+                spread: 22,    // seconds the writing takes, top to bottom (bigger = slower)
+                fly: 3.2,      // seconds each word takes to drift softly into its place
+                drift: 14,     // how far each word drifts down as it settles, in pixels
+                grain: 0.08 }; // how ragged the writing edge is (0 = a perfectly straight line)
+// the song: '' = a soft music box made in code; or put a file next to index.html, e.g. 'song.mp3'
+const SONG = 'song.mp3';
+const SONG_VOLUME = 0.8;
+
 // ---------------------------------------------------------------------------------
 const cv = document.getElementById('stage'), ctx = cv.getContext('2d');
 const mk = () => { const c = document.createElement('canvas'); c.width = W * RES; c.height = H * RES; return [c, c.getContext('2d', { willReadFrequently: true })]; };
@@ -124,6 +152,10 @@ const [layer, layerCtx] = mk();     // the lit words
 const [brush, brushCtx] = mk();     // scratch canvas for the colour brush
 const [vivid, vividCtx] = mk();     // the photo in bright, rich colour (what the brush shows)
 let words = [], labels = [], alpha = null, mouse = { x: -999, y: -999 }, ready = false;
+let introStart = null, introEnd = 0, introDone = false;   // the opening animation
+const flying = [];                                                          // words still on their way, this frame
+const startEl = document.getElementById('start'), startMsg = startEl.querySelector('.msg'), startHint = startEl.querySelector('.hint');
+const controlsEl = document.getElementById('controls');
 cv.width = W * RES; cv.height = H * RES;
 
 // the part of the frame the portrait actually covers (found after the photo loads); the rest is black
@@ -206,6 +238,21 @@ function layout(img) {
   };
   rows(FONT_PX, LINE, (x, y) => edge(x, y) > Math.random());
   rows(FACE.font, FACE.line, (x, y) => edge(x, y) < Math.random());
+  // the opening: the portrait is written from top to bottom, like ink going onto a page.
+  // The writing edge is a soft wave (not a straight line), and words appear at an even pace.
+  let top = H, bottom = 0;
+  for (const wd of words) { top = Math.min(top, wd.y); bottom = Math.max(bottom, wd.y); }
+  for (const wd of words) {
+    const yn = (wd.y - top) / Math.max(1, bottom - top);
+    const wave = 0.03 * Math.sin((wd.x + wd.w / 2) / W * Math.PI * 3);   // a gentle curve across the page
+    wd.order = yn + wave + (Math.random() - 0.5) * INTRO.grain;
+  }
+  const ranked = words.slice().sort((a, b) => a.order - b.order);
+  ranked.forEach((wd, i) => {   // half even pace, half smoothstep: eases in, flows, eases out
+    const k = i / ranked.length;
+    wd.delay = INTRO.start + INTRO.spread * (0.5 * k + 0.5 * k * k * (3 - 2 * k));
+  });
+  introEnd = INTRO.start + INTRO.spread + INTRO.fly;
   // tiny language labels on the portrait
   labels = [];
   for (let tries = 0; labels.length < LABELS && tries < 5000; tries++) {
@@ -220,6 +267,8 @@ function layout(img) {
   if (x1 > x0 && y1 > y0) content = { x0, y0, x1, y1 };
   fitToWindow();
   ready = true;
+  startMsg.textContent = 'tap here';
+  startHint.textContent = 'with sound ♪';
 }
 
 function glowText(text, x, y, font, colour, glow, blur) {
@@ -231,21 +280,39 @@ function glowText(text, x, y, font, colour, glow, blur) {
 function draw(t) {
   requestAnimationFrame(draw);
   if (!ready) return;
+  if (introStart === null) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height); return; }
+  const sec = (t - introStart) / 1000;   // seconds since the letter was opened
+  if (!introDone && sec >= introEnd) finishIntro();
 
-  // 1) the words in plain white (the ones near the mouse float)
+  // 1) the words in plain white (the ones near the mouse float; during the opening, only those that have arrived)
   const L = layerCtx;
   L.setTransform(RES, 0, 0, RES, 0, 0);
   L.globalCompositeOperation = 'source-over';
   L.clearRect(0, 0, W, H);
   L.fillStyle = '#fff'; L.textBaseline = 'middle'; L.textAlign = 'left';
   let size = 0;
+  flying.length = 0;
   for (const wd of words) {
+    if (!introDone) {
+      const p = (sec - wd.delay) / INTRO.fly;
+      if (p <= 0) continue;                           // not yet on its way
+      if (p < 1) { flying.push(wd); L.globalAlpha = p * p * (3 - 2 * p); continue; } // still settling: drawn in step 4
+      L.globalAlpha = 1;
+    }
     if (wd.size !== size) { size = wd.size; L.font = `600 ${size}px ${FONT}`; }
     const dx = wd.x + wd.w / 2 - mouse.x, dy = wd.y - mouse.y;
     const near = Math.exp(-(dx * dx + dy * dy) / (HOVER * HOVER));      // 1 under the mouse, 0 far away
     const lift = near * 6 * Math.sin(t / 400 + wd.seed);                 // the floating
     L.fillText(wd.text, wd.x, wd.y - lift);
   }
+  // the settling words: drift softly down into place while fading in (lit by the photo like the rest)
+  for (const wd of flying) {
+    const p = (sec - wd.delay) / INTRO.fly, e = 1 - Math.pow(1 - p, 3);
+    if (wd.size !== size) { size = wd.size; L.font = `600 ${size}px ${FONT}`; }
+    L.globalAlpha = p * p * (3 - 2 * p);
+    L.fillText(wd.text, wd.x, wd.y - INTRO.drift * (1 - e));
+  }
+  L.globalAlpha = 1;
   // 2) light every letter pixel with the photo under it
   L.globalCompositeOperation = 'source-in';
   L.drawImage(grey, 0, 0, W, H);
@@ -263,10 +330,23 @@ function draw(t) {
     L.globalCompositeOperation = 'source-atop';
     L.drawImage(brush, 0, 0, W, H);
   }
-  // 4) tiny language labels
+  // 4) the settling words glow a soft pink as they arrive, then cool to the photo's light
   L.globalCompositeOperation = 'source-over';
+  if (flying.length) {
+    L.fillStyle = '#ffc6e2'; size = 0;
+    for (const wd of flying) {
+      const p = (sec - wd.delay) / INTRO.fly, e = 1 - Math.pow(1 - p, 3);
+      if (wd.size !== size) { size = wd.size; L.font = `600 ${size}px ${FONT}`; }
+      L.globalAlpha = 0.55 * Math.sin(Math.PI * p) * Math.sin(Math.PI * p);
+      L.fillText(wd.text, wd.x, wd.y - INTRO.drift * (1 - e));
+    }
+    L.globalAlpha = 1;
+  }
+  // 5) tiny language labels (they appear at the end of the opening)
   L.font = `500 2.4px ${FONT}`; L.fillStyle = 'rgba(255,235,245,0.55)';
+  L.globalAlpha = introDone ? 1 : Math.max(0, Math.min(1, (sec - introEnd + 2.5) / 2.5));
   for (const lb of labels) L.fillText(lb.text, lb.x, lb.y);
+  L.globalAlpha = 1;
 
   // ---- compose the frame ----
   ctx.setTransform(RES, 0, 0, RES, 0, 0);
@@ -276,7 +356,9 @@ function draw(t) {
   ctx.drawImage(layer, 0, 0, W, H);
   // glow / shine
   ctx.globalCompositeOperation = 'lighter';
-  ctx.filter = `blur(${2.5 * RES}px)`; ctx.globalAlpha = GLOW; ctx.drawImage(layer, 0, 0, W, H);
+  // the glow breathes with each note of the song, and blooms once when the portrait is complete
+  const bloom = Math.exp(-Math.pow((sec - introEnd) / 0.9, 2)) * 0.5;
+  ctx.filter = `blur(${2.5 * RES}px)`; ctx.globalAlpha = Math.min(1, GLOW + notePulse() * 0.3 + bloom); ctx.drawImage(layer, 0, 0, W, H);
   ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   // fade the bottom of the portrait into black
   const f = ctx.createLinearGradient(0, H * FADE.from, 0, H * FADE.to);
@@ -316,7 +398,150 @@ function draw(t) {
 }
 
 // load the default photo (needs a local server, e.g. `npm start`; file:// blocks reading pixels)
-{ const img = new Image(); img.onload = () => layout(img); img.src = DEFAULT_PHOTO; }
+{
+  const img = new Image();
+  const fail = () => { startMsg.textContent = 'the letter could not be opened'; startHint.textContent = 'run npm start, then open localhost:5173'; };
+  img.onload = () => { try { layout(img); } catch (err) { console.error(err); fail(); } };
+  img.onerror = fail;
+  img.src = DEFAULT_PHOTO;
+}
+
+// ---- the opening ------------------------------------------------------------------
+function startIntro() {
+  introStart = performance.now(); introDone = false;
+  mouse.x = mouse.y = -999; hot = null; tip.classList.remove('show');
+}
+function finishIntro() {
+  introDone = true;
+}
+startEl.addEventListener('click', () => {
+  if (!ready || introStart !== null) return;
+  startEl.classList.add('gone');
+  controlsEl.classList.add('show');
+  startMusic();
+  startIntro();
+});
+
+// ---- the song: a soft music box, made in code (or SONG, a file of your own) --------------
+let actx = null, master = null, bus = null, songEl = null, muted = false, nextBar = 0, nextBarTime = 0;
+const notesAt = [];   // when each melody note sounds (audio clock), so the glow can breathe with it
+const BEAT = 60 / 72, EIGHTH = BEAT / 2, BAR = BEAT * 4;
+// chords, low to high (MIDI note numbers): C, Am, F, G, Em
+const C = [48, 55, 60, 64, 67], Am = [45, 52, 57, 60, 64], F = [41, 48, 53, 57, 60], G = [43, 50, 55, 59, 62], Em = [40, 47, 52, 55, 59];
+const PROG = [C, Am, F, G, C, Em, F, G];
+const INTRO_BARS = [C, G];                     // two bars of gentle arpeggio before the melody comes in
+const MELODY = [                               // per bar: [note, start, length] in eighths
+  [[76, 0, 3], [74, 3, 1], [72, 4, 2], [67, 6, 2]],
+  [[69, 0, 2], [72, 2, 2], [76, 4, 4]],
+  [[77, 0, 3], [76, 3, 1], [74, 4, 2], [72, 6, 2]],
+  [[74, 0, 6], [71, 6, 2]],
+  [[72, 0, 2], [76, 2, 2], [79, 4, 3], [77, 7, 1]],
+  [[76, 0, 3], [74, 3, 1], [71, 4, 4]],
+  [[69, 0, 2], [72, 2, 2], [77, 4, 2], [76, 6, 2]],
+  [[74, 0, 3], [72, 3, 1], [74, 4, 4]],
+];
+const ARP = [0, 1, 2, 3, 4, 3, 2, 1];
+
+let analyser = null, freq = null, beatAvg = 0, beatPulse = 0;   // for your own song: the glow follows its beat
+function startMusic() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (SONG) {
+    songEl = new Audio(SONG); songEl.loop = true;
+    songEl.addEventListener('error', () => { songEl = null; startMusicBox(AC); });   // file missing: fall back to the music box
+    if (AC) {   // song → volume → speakers, with an analyser listening in
+      actx = new AC();
+      master = actx.createGain();
+      master.gain.setValueAtTime(0.0001, actx.currentTime);
+      master.gain.exponentialRampToValueAtTime(SONG_VOLUME, actx.currentTime + 3);   // fade in over 3 s
+      analyser = actx.createAnalyser(); analyser.fftSize = 512; analyser.smoothingTimeConstant = 0.6;
+      freq = new Uint8Array(analyser.frequencyBinCount);
+      actx.createMediaElementSource(songEl).connect(master);
+      master.connect(analyser); master.connect(actx.destination);
+    } else songEl.volume = SONG_VOLUME;
+    songEl.play().catch(() => {});
+    return;
+  }
+  startMusicBox(AC);
+}
+function startMusicBox(AC) {
+  if (!AC) return;
+  if (actx) actx.close();
+  analyser = null;
+  actx = new AC();
+  master = actx.createGain();
+  master.gain.setValueAtTime(0.0001, actx.currentTime);
+  master.gain.exponentialRampToValueAtTime(SONG_VOLUME, actx.currentTime + 3);
+  const comp = actx.createDynamicsCompressor();
+  master.connect(comp); comp.connect(actx.destination);
+  // a soft hall: a short burst of fading noise used as a reverb
+  const verb = actx.createConvolver(), len = Math.floor(actx.sampleRate * 3.2), ir = actx.createBuffer(2, len, actx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
+  verb.buffer = ir;
+  const wet = actx.createGain(); wet.gain.value = 0.5;
+  bus = actx.createGain(); bus.gain.value = 0.8;
+  bus.connect(master); bus.connect(verb); verb.connect(wet); wet.connect(master);
+  nextBar = 0; nextBarTime = actx.currentTime + 0.4;
+  scheduleMusic(); setInterval(scheduleMusic, 250);
+}
+function scheduleMusic() {   // keep about two seconds of music queued ahead
+  while (nextBarTime < actx.currentTime + 2) { playBar(nextBar, nextBarTime); nextBar++; nextBarTime += BAR; }
+}
+function playBar(b, t0) {
+  const i = b - INTRO_BARS.length, chord = i < 0 ? INTRO_BARS[b] : PROG[i % PROG.length];
+  ARP.forEach((k, n) => bell(chord[k], t0 + n * EIGHTH, n === 0 ? 0.11 : 0.07, 2.2));
+  pad(chord.slice(2), t0, BAR);
+  if (i >= 0) for (const [note, at, dur] of MELODY[i % MELODY.length]) {
+    bell(note + 12, t0 + at * EIGHTH, 0.16, 1.6 + dur * 0.35);
+    notesAt.push(t0 + at * EIGHTH);
+  }
+}
+function bell(midi, t, vel, len) {   // a music-box tine: a few sine partials with a quick strike and a long fade
+  const f = 440 * Math.pow(2, (midi - 69) / 12), g = actx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vel, t + 0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  g.connect(bus);
+  for (const [mult, amp] of [[1, 1], [2, 0.25], [3.01, 0.06], [4.17, 0.035]]) {
+    const o = actx.createOscillator(), og = actx.createGain();
+    o.type = 'sine'; o.frequency.value = f * mult; og.gain.value = amp;
+    o.connect(og); og.connect(g); o.start(t); o.stop(t + len + 0.05);
+  }
+}
+function pad(notes, t, dur) {   // a warm, quiet chord underneath
+  const g = actx.createGain(), lp = actx.createBiquadFilter();
+  lp.type = 'lowpass'; lp.frequency.value = 900;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(0.022, t + dur * 0.4);
+  g.gain.linearRampToValueAtTime(0.0001, t + dur + 0.8);
+  lp.connect(g); g.connect(bus);
+  for (const n of notes) {
+    const o = actx.createOscillator(); o.type = 'triangle'; o.frequency.value = 440 * Math.pow(2, (n - 69) / 12);
+    o.connect(lp); o.start(t); o.stop(t + dur + 0.9);
+  }
+}
+function notePulse() {   // 1 the moment a melody note sounds (or the song's beat hits), fading quickly
+  if (!actx || muted) return 0;
+  if (analyser) {   // your own song: watch the bass, and pulse when it jumps above its recent average
+    analyser.getByteFrequencyData(freq);
+    let bass = 0; for (let i = 1; i < 12; i++) bass += freq[i];
+    bass /= 11 * 255;
+    beatAvg += (bass - beatAvg) * 0.05;
+    beatPulse = Math.max(beatPulse * 0.9, Math.min(1, Math.max(0, (bass - beatAvg) * 6)));
+    return beatPulse;
+  }
+  const now = actx.currentTime;
+  while (notesAt.length > 1 && notesAt[1] <= now) notesAt.shift();
+  return notesAt.length && notesAt[0] <= now ? Math.exp(-(now - notesAt[0]) * 3.5) : 0;
+}
+document.getElementById('mute').addEventListener('click', (e) => {
+  muted = !muted; e.currentTarget.classList.toggle('off', muted);
+  if (songEl) songEl.muted = muted;
+  if (master) master.gain.setTargetAtTime(muted ? 0.0001 : SONG_VOLUME, actx.currentTime, 0.3);
+});
+document.getElementById('replay').addEventListener('click', () => {
+  if (songEl) { songEl.currentTime = 0; songEl.play().catch(() => {}); }   // the song starts over with the writing
+  startIntro();
+});
 // ---- what is written here? (mouse and touch) -----------------------------------------
 const tip = document.getElementById('tip'), tipInner = tip.querySelector('.inner');
 const tipWord = tip.querySelector('.word'), tipLang = tip.querySelector('.lang');
@@ -350,7 +575,7 @@ function showTip(clientX, clientY, touch) {
 }
 
 function point(e) {
-  if (!ready) return;
+  if (!ready || !introDone) return;   // the portrait is still being written
   clearTimeout(hideTimer);
   const r = cv.getBoundingClientRect();
   mouse.x = (e.clientX - r.left) * W / r.width; mouse.y = (e.clientY - r.top) * H / r.height;
